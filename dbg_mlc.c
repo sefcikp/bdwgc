@@ -76,8 +76,10 @@
   #define CUSTOM_DEFAULT_CAPACITY 12000000
   #define CUSTOM_FLAG_TABLE_OVERFLOW 1u
   #define CUSTOM_FLAG_SEGMENTS_OVERFLOW 2u
+  #define CUSTOM_FLAG_STACKS_LAST 4u
   /* Overflow flags of the current trace, and statistics snapshot of the last trace. */
   static unsigned custom_trace_flags;
+  void custom_note_stacks_last(void) { custom_trace_flags |= CUSTOM_FLAG_STACKS_LAST; }
   static unsigned custom_requested_capacity; /* 0 = default */
   static unsigned custom_last_flags;
   static unsigned custom_last_entries;
@@ -94,6 +96,8 @@
   GC_INNER void* CUSTOM_traced_root;
   GC_INNER struct hblkhdr* CUSTOM_traced_header;
   GC_INNER void* CUSTOM_traced_object;
+  GC_INNER int CUSTOM_stacks_last;
+  GC_INNER int CUSTOM_pushing_deferred_stacks;
 
   void custom_header_hit()
   {
@@ -439,7 +443,9 @@
     if (!custom_back_pointer_map)
       custom_trace_flags |= CUSTOM_FLAG_TABLE_OVERFLOW; /* allocation failed: nothing is recorded */
     CUSTOM_traced_object = ptrflipped;
+    CUSTOM_stacks_last = 1; /* thread stacks + registers marked last, see GC_mark_some */
     GC_gcollect();
+    CUSTOM_stacks_last = 0;
     /* snapshot now: later collections clear the table and the segment array */
     custom_last_flags = custom_trace_flags;
     custom_last_entries = custom_back_pointer_map ? (unsigned)gg_hash_table_size(custom_back_pointer_map) : 0;

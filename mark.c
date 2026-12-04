@@ -414,6 +414,26 @@ static void alloc_mark_stack(size_t);
                     alloc_mark_stack(2 * GC_mark_stack_size);
                 }
 
+                // CUSTOM
+                /* Traced collection, stacks-last. GC_push_roots/GC_push_all_stacks  */
+                /* skipped thread stacks and registers, so marking from every other  */
+                /* root (incl. lazily scanned static/GC-handle ranges, mono roots,   */
+                /* ephemerons) has now completed with the mark stack empty. Only    */
+                /* now push the stacks (their eager marking then only claims objects */
+                /* no other root reaches, so back pointers say "stack" only for     */
+                /* those), and keep draining in this state. Mark stack overflow here */
+                /* sets MS_INVALID and is handled by the normal rescan, which does   */
+                /* not push stacks again (they are already marked). The world stays  */
+                /* stopped. PARALLEL_MARK is not defined in this build; if it were, */
+                /* the GC_parallel branch above would bypass this hook.             */
+                if (CUSTOM_stacks_last == 1) {
+                    CUSTOM_stacks_last = 2;
+                    custom_note_stacks_last();
+                    CUSTOM_push_deferred_stacks(cold_gc_frame);
+                    break;
+                }
+                // CUSTOM-END
+
                 GC_mark_state = MS_NONE;
                 return(TRUE);
                 break;

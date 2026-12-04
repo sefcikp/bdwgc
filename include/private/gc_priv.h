@@ -1462,6 +1462,13 @@ GC_INNER word CUSTOM_thread_stacks_find_root_id(ptr_t maybe_from_stack);
 
 void custom_reset_back_pointers();
 
+/* Stacks-last mode of the traced collection (see GC_mark_some).          */
+/* 0 = off, 1 = stacks/registers deferred, 2 = deferred push done.        */
+GC_EXTERN int CUSTOM_stacks_last;
+GC_EXTERN int CUSTOM_pushing_deferred_stacks;
+GC_INNER void CUSTOM_push_deferred_stacks(ptr_t cold_gc_frame);
+void custom_note_stacks_last(void);
+
 //hacky
 
 void custom_header_hit();

@@ -1699,6 +1699,12 @@ STATIC word GC_push_stack_for(GC_thread thread, DWORD me)
 /* world is stopped.  Should not fail if it isn't.                      */
 GC_INNER void GC_push_all_stacks(void)
 {
+  // CUSTOM
+  /* Traced collection: thread stacks are pushed last, from              */
+  /* CUSTOM_push_deferred_stacks (see GC_mark_some). Skip otherwise.     */
+  if (CUSTOM_stacks_last && !CUSTOM_pushing_deferred_stacks)
+    return;
+  // CUSTOM-END
   DWORD thread_id = GetCurrentThreadId();
   GC_bool found_me = FALSE;
 # ifndef SMALL_CONFIG

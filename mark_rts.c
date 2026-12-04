@@ -862,6 +862,21 @@ STATIC void GC_push_regs_and_stack(ptr_t cold_gc_frame)
     GC_with_callee_saves_pushed(GC_push_current_stack, cold_gc_frame);
 }
 
+// CUSTOM
+/* Phase 2 of the traced collection: push the collecting thread's stack and */
+/* callee-saved registers, then all other thread stacks (segment-recording  */
+/* hook in GC_push_all_stack still applies). Same order as GC_push_roots.   */
+GC_INNER void CUSTOM_push_deferred_stacks(ptr_t cold_gc_frame)
+{
+    CUSTOM_pushing_deferred_stacks = 1;
+#   ifndef STACK_NOT_SCANNED
+      GC_push_regs_and_stack(cold_gc_frame);
+#   endif
+    GC_push_all_stacks();
+    CUSTOM_pushing_deferred_stacks = 0;
+}
+// CUSTOM-END
+
 /*
  * Call the mark routines (GC_push_one for a single pointer,
  * GC_push_conditional on groups of pointers) on every top level
@@ -932,6 +947,10 @@ GC_INNER void GC_push_roots(GC_bool all, ptr_t cold_gc_frame GC_ATTR_UNUSED)
      * stack, and then just tracing from the stack.
      */
 #    ifndef STACK_NOT_SCANNED
+       // CUSTOM
+       /* Traced collection: current thread stack/registers are pushed last. */
+       if (!CUSTOM_stacks_last)
+       // CUSTOM-END
        GC_push_regs_and_stack(cold_gc_frame);
 #    endif
 
