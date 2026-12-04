@@ -102,6 +102,17 @@ typedef struct _GCCustomRootPathLink {
 /* Retrieve a backtrace from a specific address. Causes full collection */
 GC_API size_t GC_CALL GC_custom_collect_and_backtrace(void* ptrflipped, GCCustomRootPathLink* outbuff, size_t buffCapacity);
 
+/* Statistics of the last trace. flags: bit0 = back-pointer table overflowed,   */
+/* bit1 = thread stack segment array overflowed. Out pointers may be NULL.      */
+GC_API void GC_CALL GC_custom_trace_get_stats(unsigned* flags, unsigned* entries_used, unsigned* capacity, unsigned* segments_used);
+
+/* Requested back-pointer table size for the next trace (0 = default).          */
+GC_API void GC_CALL GC_custom_trace_set_capacity(unsigned requested_entries);
+
+/* Free the back-pointer table (lazily reallocated by the next trace). Must not */
+/* run concurrently with a trace.                                               */
+GC_API void GC_CALL GC_custom_trace_release(void);
+
 /* Print supplied backtrace.                                    */
 GC_API void GC_CALL GC_custom_print_backtrace(void* p, GCCustomRootPathLink* backtrace, size_t backtraceLen);
 

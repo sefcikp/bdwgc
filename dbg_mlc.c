@@ -73,6 +73,17 @@
   // map, because installing debug malloc which stores it in object header (before actual object) crashes mono
   GGHashTable* custom_back_pointer_map;
 
+  #define CUSTOM_DEFAULT_CAPACITY 12000000
+  #define CUSTOM_FLAG_TABLE_OVERFLOW 1u
+  #define CUSTOM_FLAG_SEGMENTS_OVERFLOW 2u
+  /* Overflow flags of the current trace, and statistics snapshot of the last trace. */
+  static unsigned custom_trace_flags;
+  static unsigned custom_requested_capacity; /* 0 = default */
+  static unsigned custom_last_flags;
+  static unsigned custom_last_entries;
+  static unsigned custom_last_capacity;
+  static unsigned custom_last_segments;
+
   GC_INNER void custom_reset_back_pointers() {
 	  if (custom_back_pointer_map) {
 		  gg_hash_table_clear(custom_back_pointer_map);
@@ -145,7 +156,11 @@
     int insert_at;
     int i;
     if (!CUSTOM_traced_object) return;
-    if (CUSTOM_pushed_segments_count >= CUSTOM_PUSHED_SEGMENTS_MAX) abort(); 
+    if (CUSTOM_pushed_segments_count >= CUSTOM_PUSHED_SEGMENTS_MAX) {
+      /* never abort inside the world stop: drop the segment and flag it */
+      custom_trace_flags |= CUSTOM_FLAG_SEGMENTS_OVERFLOW;
+      return;
+    }
 
     // insert, maintain sorted by .begin
     for (insert_at = 0; insert_at < CUSTOM_pushed_segments_count; ++insert_at) {
@@ -211,7 +226,11 @@
       CUSTOM_traced_root = source;
     }
 
-  	gg_hash_table_insert_replace(custom_back_pointer_map, dest, source);
+    if (!custom_back_pointer_map || (custom_trace_flags & CUSTOM_FLAG_TABLE_OVERFLOW)) return;
+    if (!gg_hash_table_insert_replace(custom_back_pointer_map, dest, source)) {
+      /* table full: stop recording for this collection */
+      custom_trace_flags |= CUSTOM_FLAG_TABLE_OVERFLOW;
+    }
 
     /*
     if (CUSTOM_traced_block == dest) {
@@ -365,13 +384,67 @@
   	return i;
   }
 
+  /* Create or resize the table (outside any collection; swap under the allocation lock). */
+  static void custom_prepare_table(void)
+  {
+    unsigned want = custom_requested_capacity ? custom_requested_capacity : CUSTOM_DEFAULT_CAPACITY;
+    GGHashTable* fresh;
+    GGHashTable* old;
+    DCL_LOCK_STATE;
+
+    if (custom_back_pointer_map && custom_back_pointer_map->capacity == (int)gg_spaced_primes_closest(want))
+      return;
+    fresh = gg_hash_table_new((int)want);
+    if (!fresh && !custom_back_pointer_map)
+      fresh = gg_hash_table_new(CUSTOM_DEFAULT_CAPACITY);
+    if (!fresh)
+      return; /* keep the old table */
+    LOCK();
+    old = custom_back_pointer_map;
+    custom_back_pointer_map = fresh;
+    UNLOCK();
+    if (old)
+      gg_hash_table_destroy(old);
+  }
+
+  GC_API void GC_CALL GC_custom_trace_set_capacity(unsigned requested_entries)
+  {
+    custom_requested_capacity = requested_entries;
+  }
+
+  GC_API void GC_CALL GC_custom_trace_release(void)
+  {
+    GGHashTable* old;
+    DCL_LOCK_STATE;
+    LOCK();
+    old = custom_back_pointer_map;
+    custom_back_pointer_map = NULL;
+    UNLOCK();
+    if (old)
+      gg_hash_table_destroy(old);
+  }
+
+  GC_API void GC_CALL GC_custom_trace_get_stats(unsigned* flags, unsigned* entries_used, unsigned* capacity, unsigned* segments_used)
+  {
+    if (flags) *flags = custom_last_flags;
+    if (entries_used) *entries_used = custom_last_entries;
+    if (capacity) *capacity = custom_last_capacity;
+    if (segments_used) *segments_used = custom_last_segments;
+  }
+
   GC_API size_t GC_CALL GC_custom_collect_and_backtrace(void* ptrflipped, GCCustomRootPathLink* buff, size_t buffSize)
   {
-    if (!custom_back_pointer_map) {
-      custom_back_pointer_map = gg_hash_table_new(12000000);
-    }
+    custom_trace_flags = 0;
+    custom_prepare_table();
+    if (!custom_back_pointer_map)
+      custom_trace_flags |= CUSTOM_FLAG_TABLE_OVERFLOW; /* allocation failed: nothing is recorded */
     CUSTOM_traced_object = ptrflipped;
     GC_gcollect();
+    /* snapshot now: later collections clear the table and the segment array */
+    custom_last_flags = custom_trace_flags;
+    custom_last_entries = custom_back_pointer_map ? (unsigned)gg_hash_table_size(custom_back_pointer_map) : 0;
+    custom_last_capacity = custom_back_pointer_map ? (unsigned)custom_back_pointer_map->capacity : 0;
+    custom_last_segments = (unsigned)CUSTOM_pushed_segments_count;
     size_t rv = custom_grab_backtrace((void*)(~((word)ptrflipped)), buff, buffSize);
     CUSTOM_traced_object = NULL;
     return rv;

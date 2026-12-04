@@ -32,7 +32,8 @@ static const unsigned32 prime_tbl[] = {
 	1861, 2777, 4177, 6247, 9371, 14057, 21089, 31627,
 	47431, 71143, 106721, 160073, 240101, 360163,
 	540217, 810343, 1215497, 1823231, 2734867, 4102283,
-	6153409, 9230113, 13845163
+	6153409, 9230113, 13845163,
+	20000003, 30000001, 45000017, 67000019, 100000007
 };
 
 static GC_bool
@@ -60,8 +61,8 @@ gg_spaced_primes_closest (unsigned32 x)
 		if (x <= prime_tbl [i])
 			return prime_tbl [i];
 	}
-	abort();
-	return 0;
+	/* larger than the table: clamp to the largest prime */
+	return prime_tbl [G_N_ELEMENTS (prime_tbl) - 1];
 }
 
 void
@@ -88,9 +89,18 @@ gg_hash_table_new (int capacity)
 	GGHashTable *hash;
 
 	hash = malloc(sizeof(GGHashTable));
+	if (!hash)
+		return NULL;
 	hash->capacity = gg_spaced_primes_closest (capacity);
 	hash->entries = malloc(sizeof(*(hash->entries)) * hash->capacity);
 	hash->buckets = malloc(sizeof(*(hash->buckets)) * hash->capacity);
+	if (!hash->entries || !hash->buckets)
+	{
+		free (hash->entries);
+		free (hash->buckets);
+		free (hash);
+		return NULL;
+	}
 
 	gg_hash_table_clear_inner(hash);
 
@@ -115,9 +125,10 @@ static int CreateKeyEntry(GGHashTable *hash, ptr_t key)
 {
 	int index, bucket;
 
+	/* table full: report failure instead of aborting (runs during world stop) */
 	if (hash->freeIndex >= hash->capacity)
 	{
-		abort();
+		return 0;
 	}
 	index = hash->freeIndex;
 	++hash->freeIndex;
@@ -130,7 +141,8 @@ static int CreateKeyEntry(GGHashTable *hash, ptr_t key)
 	return index;
 }
 
-void
+/* Returns FALSE if the table is full and the key is not present. */
+GC_bool
 gg_hash_table_insert_replace (GGHashTable *hash, ptr_t key, ptr_t value)
 {
 	int index;
@@ -139,12 +151,14 @@ gg_hash_table_insert_replace (GGHashTable *hash, ptr_t key, ptr_t value)
 	if (index != 0)
 	{
 		hash->entries[index]._value = value;
-		return;
+		return TRUE;
 	}
 
 	index = CreateKeyEntry(hash, key);
+	if (index == 0)
+		return FALSE;
 	hash->entries[index]._value = value;
-	return;
+	return TRUE;
 }
 
 GC_bool
