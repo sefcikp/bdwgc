@@ -133,7 +133,7 @@
         // sorted
         break;
       }
-      if (maybe_from_stack < ((ptr_t)((char*)seg->begin + seg->len - sizeof(word))))
+      if (maybe_from_stack < ((ptr_t)((char*)seg->begin + seg->len)))
       {
         return seg->thread_id;
       }

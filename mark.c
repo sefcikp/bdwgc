@@ -1383,7 +1383,6 @@ GC_API void GC_CALL GC_push_all(void *bottom, void *top)
 	  CUSTOM_BREAK_TRACED_ROOT(bottom, length);
     GC_mark_stack_top -> mse_start = (ptr_t)bottom;
     GC_mark_stack_top -> mse_descr.w = length;
-	  CUSTOM_TRY_PUSH_THREAD_SEGMENT(bottom, length);
 }
 
 GC_API void GC_CALL GC_push_proc(GC_word proc , void * start)
@@ -1677,6 +1676,11 @@ GC_API void GC_CALL GC_push_all_eager(void *bottom, void *top)
 
 GC_INNER void GC_push_all_stack(ptr_t bottom, ptr_t top)
 {
+  // CUSTOM
+  /* Record every pushed thread stack range here (not in GC_push_all): the */
+  /* eager branch below never reaches GC_push_all. len is in bytes.        */
+  CUSTOM_TRY_PUSH_THREAD_SEGMENT(bottom, (word)top - (word)bottom);
+  // CUSTOM-END
 # if defined(THREADS) && defined(MPROTECT_VDB)
     GC_push_all_eager(bottom, top);
 # else
