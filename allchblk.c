@@ -843,6 +843,16 @@ GC_allochblk_nth(size_t sz, int kind, unsigned flags, int n, int may_split)
             GC_remove_counts(hbp, (word)size_needed);
             return(0); /* ditto */
         }
+
+    // CUSTOM debug by designating a larget easily detectable object
+    #if CUSTOM_MANUAL_DEBUG
+		if (sz > 1024 * 1024 * 200) {
+			CUSTOM_traced_root = 0;
+			CUSTOM_traced_block = hbp; 
+			CUSTOM_traced_header = hhdr;
+		}
+    #endif
+
 #   ifndef GC_DISABLE_INCREMENTAL
         /* Notify virtual dirty bit implementation that we are about to */
         /* write.  Ensure that pointer-free objects are not protected   */

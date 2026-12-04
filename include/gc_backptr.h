@@ -59,6 +59,8 @@ typedef enum {
     GC_UNREFERENCED,    /* No reference info available.         */
     GC_NO_SPACE,        /* Dest not allocated with debug alloc. */
     GC_REFD_FROM_ROOT,  /* Referenced directly by root *base_p. */
+    GC_REFD_FROM_ROOT_THREAD_STACK_CUSTOM,  
+						/* Referenced directly from some threads stack. */
     GC_REFD_FROM_REG,   /* Referenced from a register, i.e.     */
                         /* a root without an address.           */
     GC_REFD_FROM_HEAP,  /* Referenced from another heap obj.    */
@@ -88,6 +90,23 @@ GC_API void GC_CALL GC_generate_random_backtrace(void);
 /* above.  The client should call GC_gcollect() immediately     */
 /* before invocation.                                           */
 GC_API void GC_CALL GC_print_backtrace(void *) GC_ATTR_NONNULL(1);
+
+// CUSTOM
+
+typedef struct _GCCustomRootPathLink {
+	void* address;
+	size_t offset;
+	GC_ref_kind refkind;
+} GCCustomRootPathLink;
+
+/* Retrieve a backtrace from a specific address. Causes full collection */
+GC_API size_t GC_CALL GC_custom_collect_and_backtrace(void* ptrflipped, GCCustomRootPathLink* outbuff, size_t buffCapacity);
+
+/* Print supplied backtrace.                                    */
+GC_API void GC_CALL GC_custom_print_backtrace(void* p, GCCustomRootPathLink* backtrace, size_t backtraceLen);
+
+// CUSTOM-END
+
 
 #ifdef __cplusplus
   } /* extern "C" */

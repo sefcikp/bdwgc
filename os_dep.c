@@ -3076,6 +3076,8 @@ GC_API GC_mark_stack_empty_proc GC_CALL GC_get_mark_stack_empty (void)
   /* Initialize virtual dirty bit implementation.       */
   GC_INNER GC_bool GC_dirty_init(void)
   {
+	  //@no_incremental
+	return FALSE;
     GC_VERBOSE_LOG_PRINTF("Initializing MANUAL_VDB...\n");
     /* GC_dirty_pages and GC_grungy_pages are already cleared.  */
     return TRUE;

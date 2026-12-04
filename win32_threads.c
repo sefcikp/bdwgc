@@ -1723,6 +1723,7 @@ GC_INNER void GC_push_all_stacks(void)
     } else
 # endif
   /* else */ {
+		CUSTOM_thread_stacks_push_begin();
     int i;
     for (i = 0; i < THREAD_TABLE_SZ; i++) {
       GC_thread t;
@@ -1730,12 +1731,14 @@ GC_INNER void GC_push_all_stacks(void)
         if (!KNOWN_FINISHED(t) && t -> stack_base) {
 #         ifndef SMALL_CONFIG
             ++nthreads;
-#         endif
+#         endif 
+			    CUSTOM_thread_stacks_set_pushed_thread_id(t->id);
           total_size += GC_push_stack_for(t, thread_id);
           if (t -> id == thread_id) found_me = TRUE;
         }
       }
     }
+		CUSTOM_thread_stacks_push_end();
   }
 # ifndef SMALL_CONFIG
     GC_VERBOSE_LOG_PRINTF("Pushed %d thread stacks%s\n", nthreads,

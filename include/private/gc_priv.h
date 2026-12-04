@@ -1451,6 +1451,46 @@ GC_API_PRIV GC_FAR struct _GC_arrays GC_arrays;
 #define endGC_arrays (((ptr_t)(&GC_arrays)) + (sizeof GC_arrays))
 #define USED_HEAP_SIZE (GC_heapsize - GC_large_free_bytes)
 
+// CUSTOM
+
+// thread stack root tracking
+
+GC_INNER void CUSTOM_thread_stacks_push_begin();
+GC_INNER void CUSTOM_thread_stacks_push_end();
+GC_INNER void CUSTOM_thread_stacks_set_pushed_thread_id(word tid);
+GC_INNER word CUSTOM_thread_stacks_find_root_id(ptr_t maybe_from_stack);
+
+void custom_reset_back_pointers();
+
+//hacky
+
+void custom_header_hit();
+void custom_root_hit(void* base, word len);
+
+GC_EXTERN void* CUSTOM_traced_root;
+GC_EXTERN struct hblk* CUSTOM_traced_block;
+GC_EXTERN struct hblkhdr* CUSTOM_traced_header;
+GC_EXTERN void* CUSTOM_traced_object;
+
+#if CUSTOM_MANUAL_DEBUG
+
+#define __IS_MY(value, cmp) ((value) == cmp & (value) != 0)
+#define CUSTOM_IS_TRACED_HEADER(my_header) __IS_MY(my_header, CUSTOM_traced_header)
+#define CUSTOM_BREAK_TRACED_HEADER(my_header) do { if (CUSTOM_IS_TRACED_HEADER(my_header)) custom_header_hit(); } while (0)
+#define IS_MY_ROOT(my_root) __IS_MY(my_root, CUSTOM_traced_root)
+#define CUSTOM_BREAK_TRACED_ROOT(p_base, len) do { if (CUSTOM_traced_root != 0 && p_base <= CUSTOM_traced_root && CUSTOM_traced_root < (((word)p_base) + len)) custom_root_hit(p_base, len); } while (0)
+
+#else
+
+#define CUSTOM_IS_TRACED_HEADER(my_header) 
+#define CUSTOM_BREAK_TRACED_HEADER(my_header) 
+#define IS_MY_ROOT(my_root) 
+#define CUSTOM_BREAK_TRACED_ROOT(p_base, len) 
+
+#endif
+
+// CUSTOM-END
+
 /* Object kinds: */
 #ifndef MAXOBJKINDS
 # define MAXOBJKINDS 16

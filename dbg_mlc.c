@@ -16,11 +16,13 @@
  */
 
 #include "private/dbg_mlc.h"
+#include "ghashtable.c"
 
 #ifndef MSWINCE
 # include <errno.h>
 #endif
 #include <string.h>
+#include <stdint.h>
 
 #ifndef SHORT_DBG_HDRS
   /* Check whether object with base pointer p has debugging info. */
@@ -65,6 +67,111 @@
   }
 #endif
 
+
+  // CUSTOM
+
+  // map, because installing debug malloc which stores it in object header (before actual object) crashes mono
+  GGHashTable* custom_back_pointer_map;
+
+  GC_INNER void custom_reset_back_pointers() {
+	  if (custom_back_pointer_map) {
+		  gg_hash_table_clear(custom_back_pointer_map);
+	  }
+  }
+
+  GC_INNER struct hblk* CUSTOM_traced_block;
+  GC_INNER void* CUSTOM_traced_root;
+  GC_INNER struct hblkhdr* CUSTOM_traced_header;
+  GC_INNER void* CUSTOM_traced_object;
+
+  void custom_header_hit()
+  {
+    //GC_log_printf("hit %p\n", CUSTOM_traced_header->hb_block);
+  	CUSTOM_traced_header = CUSTOM_traced_header;
+  }
+
+  void custom_root_hit(void* p_base, word len)
+  {
+    //GC_log_printf("hit root in range %p - %p\n", p_base, (void*)((word)p_base + len));
+  	p_base = p_base;
+  }
+
+  typedef struct _CUSTOM_PushedThreadStackSegment {
+    ptr_t begin;
+    word len;
+    word thread_id;
+  } CUSTOM_PushedThreadStackSegment;
+
+  GC_INNER word CUSTOM_pushed_thread_id;
+  #define CUSTOM_PUSHED_SEGMENTS_MAX 1024
+  // sorted ascending by .begin
+  CUSTOM_PushedThreadStackSegment CUSTOM_pushed_segments[CUSTOM_PUSHED_SEGMENTS_MAX];
+  int CUSTOM_pushed_segments_count;
+
+  void CUSTOM_thread_stacks_push_begin()
+  {
+    CUSTOM_pushed_segments_count = 0;
+  }
+
+  void CUSTOM_thread_stacks_push_end()
+  {
+    CUSTOM_pushed_thread_id = 0;
+  }
+
+  void CUSTOM_thread_stacks_set_pushed_thread_id(word tid)
+  {
+    CUSTOM_pushed_thread_id = tid;
+  }
+
+  word CUSTOM_thread_stacks_find_root_id(ptr_t maybe_from_stack) 
+  {
+    int i;
+    for (i = 0; i < CUSTOM_pushed_segments_count; ++i) {
+      CUSTOM_PushedThreadStackSegment* seg = CUSTOM_pushed_segments + i;
+      if (seg->begin > maybe_from_stack)
+      {
+        // sorted
+        break;
+      }
+      if (maybe_from_stack < ((ptr_t)((char*)seg->begin + seg->len - sizeof(word))))
+      {
+        return seg->thread_id;
+      }
+    }
+	return 0;
+  }
+
+  void custom_push_thread_segment(void* seg_begin, word seg_len) {
+    int insert_at;
+    int i;
+    if (!CUSTOM_traced_object) return;
+    if (CUSTOM_pushed_segments_count >= CUSTOM_PUSHED_SEGMENTS_MAX) abort(); 
+
+    // insert, maintain sorted by .begin
+    for (insert_at = 0; insert_at < CUSTOM_pushed_segments_count; ++insert_at) {
+      if (seg_begin <= CUSTOM_pushed_segments[insert_at].begin) {
+        break;
+      }
+    }
+
+    for (i = CUSTOM_pushed_segments_count; i > insert_at; --i) {
+      CUSTOM_pushed_segments[i] = CUSTOM_pushed_segments[i-1];
+    }
+    ++CUSTOM_pushed_segments_count;
+
+    CUSTOM_PushedThreadStackSegment* seg = &CUSTOM_pushed_segments[insert_at];
+    seg->begin = seg_begin;  
+    seg->len = seg_len;  
+    seg->thread_id = CUSTOM_pushed_thread_id;  
+  }
+
+  #define CUSTOM_TRY_PUSH_THREAD_SEGMENT(seg_begin, seg_len) do { \
+    if (CUSTOM_pushed_thread_id != 0) { \
+      custom_push_thread_segment(seg_begin, seg_len); \
+    } } while (0)
+
+  // YLANS_END
+
 #ifdef KEEP_BACK_PTRS
 
 #ifdef LINT2
@@ -97,6 +204,20 @@
         ((oh *)dest) -> oh_back_ptr = HIDE_BACK_PTR(source);
 #     endif
     }
+
+    if (!CUSTOM_traced_object) return;
+
+    if (CUSTOM_traced_root && source == CUSTOM_traced_root) {
+      CUSTOM_traced_root = source;
+    }
+
+  	gg_hash_table_insert_replace(custom_back_pointer_map, dest, source);
+
+    /*
+    if (CUSTOM_traced_block == dest) {
+      GC_print_backtrace(dest);
+    }
+    */
   }
 
   GC_INNER void GC_marked_for_finalization(ptr_t dest)
@@ -113,9 +234,13 @@
   GC_API GC_ref_kind GC_CALL GC_get_back_ptr_info(void *dest, void **base_p,
                                                   size_t *offset_p)
   {
-    oh * hdr = (oh *)GC_base(dest);
     ptr_t bp;
     ptr_t bp_base;
+    word tid;
+
+    oh * hdr = (oh *)GC_base(dest);
+    if (custom_back_pointer_map && gg_hash_table_try_get(custom_back_pointer_map, (ptr_t)hdr, &bp))
+      goto EVAL_BP;
 
 #   ifdef LINT2
       /* Explicitly instruct the code analysis tool that                */
@@ -123,8 +248,13 @@
       /* incorrect "dest" value.                                        */
       if (!hdr) ABORT("Invalid GC_get_back_ptr_info argument");
 #   endif
+
     if (!GC_HAS_DEBUG_INFO((ptr_t) hdr)) return GC_NO_SPACE;
     bp = (ptr_t)GC_REVEAL_POINTER(hdr -> oh_back_ptr);
+	
+
+	EVAL_BP:
+	
     if (MARKED_FOR_FINALIZATION == bp) return GC_FINALIZER_REFD;
     if (MARKED_FROM_REGISTER == bp) return GC_REFD_FROM_REG;
     if (NOT_MARKED == bp) return GC_UNREFERENCED;
@@ -148,6 +278,16 @@
     if (NULL == bp_base) {
       *base_p = bp;
       *offset_p = 0;
+
+	  // CUSTOM
+
+	  if ((tid = CUSTOM_thread_stacks_find_root_id(bp))) {
+		  *offset_p = (size_t)tid;
+		  return GC_REFD_FROM_ROOT_THREAD_STACK_CUSTOM;
+	  }
+
+	  // CUSTOM-END
+
       return GC_REFD_FROM_ROOT;
     } else {
       if (GC_HAS_DEBUG_INFO(bp_base)) bp_base += sizeof(oh);
@@ -155,6 +295,7 @@
       *offset_p = bp - bp_base;
       return GC_REFD_FROM_HEAP;
     }
+
   }
 
   /* Generate a random heap address.            */
@@ -201,19 +342,57 @@
     return result;
   }
 
-  /* Print back trace for p */
-  GC_API void GC_CALL GC_print_backtrace(void *p)
+  static size_t custom_grab_backtrace(void* p, GCCustomRootPathLink* buff, size_t buffSize)
   {
     void *current = p;
     int i;
+
+	for (i = 0; i < buffSize; ++i) {
+	  buff[i].refkind = GC_get_back_ptr_info(current, &(buff[i].address), &(buff[i].offset));
+	  switch (buff[i].refkind) {
+	  case GC_NO_SPACE:
+	  case GC_UNREFERENCED:
+	  case GC_REFD_FROM_ROOT_THREAD_STACK_CUSTOM:
+	  case GC_REFD_FROM_ROOT:
+	  case GC_REFD_FROM_REG:
+	  case GC_FINALIZER_REFD:
+		  CUSTOM_traced_root = buff[i].address;
+		  return i + 1;
+	  }
+	  current = buff[i].address;
+	}
+  out:;
+  	return i;
+  }
+
+  GC_API size_t GC_CALL GC_custom_collect_and_backtrace(void* ptrflipped, GCCustomRootPathLink* buff, size_t buffSize)
+  {
+    if (!custom_back_pointer_map) {
+      custom_back_pointer_map = gg_hash_table_new(12000000);
+    }
+    CUSTOM_traced_object = ptrflipped;
+    GC_gcollect();
+    size_t rv = custom_grab_backtrace((void*)(~((word)ptrflipped)), buff, buffSize);
+    CUSTOM_traced_object = NULL;
+    return rv;
+  }
+
+  /* Print back trace for p */
+  GC_API void GC_CALL GC_custom_print_backtrace(void *p, GCCustomRootPathLink* buff, size_t pathLen)
+  {
+  	void *base;
     GC_ref_kind source;
     size_t offset;
-    void *base;
+    int i;
+	
+  	GC_print_heap_obj((ptr_t)GC_base(p));
 
-    GC_print_heap_obj((ptr_t)GC_base(current));
+    for (i = 0; i < pathLen; ++i) {
 
-    for (i = 0; ; ++i) {
-      source = GC_get_back_ptr_info(current, &base, &offset);
+      source = buff[i].refkind;
+      base = buff[i].address;
+      offset = buff[i].offset;
+
       if (GC_UNREFERENCED == source) {
         GC_err_printf("Reference could not be found\n");
         goto out;
@@ -224,6 +403,9 @@
       }
       GC_err_printf("Reachable via %d levels of pointers from ", i);
       switch(source) {
+	    case GC_REFD_FROM_ROOT_THREAD_STACK_CUSTOM:
+		  GC_err_printf("root at stack 0x%lx of thread %ld \n\n", (unsigned long)base, (long)offset);
+		  goto out;
         case GC_REFD_FROM_ROOT:
           GC_err_printf("root at %p\n\n", base);
           goto out;
@@ -242,9 +424,21 @@
           GC_err_printf("INTERNAL ERROR: UNEXPECTED SOURCE!!!!\n");
           goto out;
       }
-      current = base;
     }
     out:;
+  }
+
+  /* Print back trace for p */
+  GC_API void GC_CALL GC_print_backtrace(void *p)
+  {
+    GCCustomRootPathLink path[128];
+    size_t pathLen;
+    pathLen = custom_grab_backtrace(p, path, sizeof(path) / sizeof(path[0]));
+
+    GC_custom_print_backtrace(p, path, pathLen);
+
+    // do not leave the pointers on stack
+    memset(path, 0, sizeof(path[0])* pathLen);
   }
 
   /* Force a garbage collection and generate/print a backtrace  */

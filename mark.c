@@ -253,6 +253,7 @@ GC_INNER void GC_clear_marks(void)
     GC_objects_are_marked = FALSE;
     GC_mark_state = MS_INVALID;
     scan_ptr = 0;
+	  custom_reset_back_pointers();
 }
 
 /* Initiate a garbage collection.  Initiates a full collection if the   */
@@ -1378,8 +1379,11 @@ GC_API void GC_CALL GC_push_all(void *bottom, void *top)
         length += GC_DS_TAGS;
         length &= ~GC_DS_TAGS;
 #   endif
+	
+	  CUSTOM_BREAK_TRACED_ROOT(bottom, length);
     GC_mark_stack_top -> mse_start = (ptr_t)bottom;
     GC_mark_stack_top -> mse_descr.w = length;
+	  CUSTOM_TRY_PUSH_THREAD_SEGMENT(bottom, length);
 }
 
 GC_API void GC_CALL GC_push_proc(GC_word proc , void * start)

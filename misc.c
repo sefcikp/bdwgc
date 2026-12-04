@@ -1334,6 +1334,8 @@ GC_API void GC_CALL GC_init(void)
 
 GC_API void GC_CALL GC_enable_incremental(void)
 {
+	//@no_incremental
+	return;
 # if !defined(GC_DISABLE_INCREMENTAL) && !defined(KEEP_BACK_PTRS)
     DCL_LOCK_STATE;
     /* If we are keeping back pointers, the GC itself dirties all */

@@ -264,6 +264,7 @@ GC_INNER mse * GC_signal_mark_stack_overflow(mse *msp);
 # define PUSH_CONTENTS_HDR(current, mark_stack_top, mark_stack_limit, \
                            source, hhdr, do_offset_check) \
   do { \
+  	CUSTOM_BREAK_TRACED_HEADER(hhdr); \
     size_t displ = HBLKDISPL(current); /* Displacement in block; in bytes. */\
     /* displ is always within range.  If current doesn't point to       */ \
     /* first block, then we are in the all_interior_pointers case, and  */ \
